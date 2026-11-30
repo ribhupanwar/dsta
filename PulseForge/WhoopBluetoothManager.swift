@@ -1738,6 +1738,40 @@ extension WhoopBluetoothManager: CBPeripheralDelegate {
             whoopIMUStatus = "Realtime IMU stream packet received · \(b.count) bytes · CRC valid · subtype decode pending"
             return "REALTIME_IMU_DATA_STREAM(51) · \(b.count) bytes · CRC valid · raw frame retained"
 
+        case 52: // Gen5 Type 52 count-dependent IMU stream (realtime 0x2B or historical 0x2F)
+            whoopIMUFrameCount += 1
+            whoopIMULastFrameAt = Date()
+            whoopIMULastRawFrameHex = b.map { String(format: "%02X", $0) }.joined()
+            let capturedAt52 = ISO8601DateFormatter().string(from: Date())
+            whoopIMURawFrameHistory.append("type=52 · \(capturedAt52) · \(whoopIMULastRawFrameHex)")
+            if whoopIMURawFrameHistory.count > 4 {
+                whoopIMURawFrameHistory.removeFirst(whoopIMURawFrameHistory.count - 4)
+            }
+            do {
+                let decoded = try Gen5Type51IMUDecoder.decode(b)
+                guard !decoded.isEmpty else {
+                    whoopIMUStatus = "Gen5 Type 52 frame valid · no paired samples · raw retained"
+                    return "GEN5_TYPE52_IMU · no paired samples · CRC valid"
+                }
+                liveWhoopIMUSamples.append(contentsOf: decoded)
+                if liveWhoopIMUSamples.count > 2000 {
+                    liveWhoopIMUSamples.removeFirst(liveWhoopIMUSamples.count - 2000)
+                }
+                if workoutIsRecording {
+                    workoutWhoopIMUSamples.append(contentsOf: decoded)
+                }
+                whoopIMUSampleCount += decoded.count
+                if workoutIsRecording,
+                   workoutWhoopIMUSamples.count - lastWhoopIMUPersistedSampleCount >= 500 {
+                    persistWorkoutSession()
+                }
+                whoopIMUStatus = "Gen5 Type 52 decoded · \(decoded.count) paired samples · 100 Hz · count-dependent"
+                return "GEN5_TYPE52_IMU · decoded \(decoded.count) samples · 100 Hz · CRC valid"
+            } catch {
+                whoopIMUStatus = "Gen5 Type 52 candidate rejected · \(error) · raw retained"
+                return "GEN5_TYPE52_IMU · decode rejected · \(error)"
+            }
+
         case 47: // HISTORICAL_DATA; contains several Gen5 layouts, not all of them IMU.
             // Preserve every CRC-valid v18 frame before trusting the candidate RR offsets.
             // Receipt time is forensic metadata only; physiological time remains nil.
@@ -1795,6 +1829,43 @@ extension WhoopBluetoothManager: CBPeripheralDelegate {
                     return "HISTORICAL_DATA v18 · raw frame retained · RR candidate rejected · \(decodeError) · CRC valid"
                 }
                 return "HISTORICAL_DATA v18 · RR candidate \(rr.map(String.init).joined(separator: ",")) ms · receipt timestamp only · CRC valid"
+            }
+
+            // WHOOP 5 R20 (revision 20): Optical configuration metadata
+            // Non-1Hz telemetry, routed to diagnostics only.
+            if b.count >= 13, b[8] == 0x2F, b[9] == 20 {
+                let inner = Array(b[8..<b.count - 4]) // Exclude trailing CRC32
+                if let optical = Gen5R20OpticalDecoder.decode(inner) {
+                    let blockSummary = optical.blocks.map { "srcA=\($0.sourceA) drvA=\($0.driveA) srcB=\($0.sourceB) drvB=\($0.driveB) cnt=\($0.detectorA.samples.count)" }.joined(separator: "; ")
+                    whoopIMUStatus = "Historical R20 optical config · \(optical.blocks.count) blocks · \(blockSummary)"
+                    return "HISTORICAL_R20_OPTICAL · \(optical.blocks.count) blocks · CRC valid"
+                } else {
+                    whoopIMUStatus = "Historical R20 candidate rejected · raw retained"
+                    return "HISTORICAL_R20_OPTICAL · decode rejected · CRC valid"
+                }
+            }
+
+            // WHOOP 5 R26 (revision 26): Optical waveform with saturated delta reconstruction
+            // Non-1Hz telemetry (1 second at 25Hz, 0.5s at 50Hz), routed to diagnostics.
+            if b.count >= 13, b[8] == 0x2F, b[9] == 26 {
+                let inner = Array(b[8..<b.count - 4]) // Exclude trailing CRC32
+                if let waveform = Gen5R26WaveformDecoder.decode(inner) {
+                    let satFlag = waveform.saturated ? " SATURATED" : ""
+                    whoopIMUStatus = "Historical R26 waveform · \(waveform.samples.count) samples · \(waveform.sampleRateHz)Hz\(satFlag) · accel=\(waveform.dynamicAccelG ?? 0)"
+                    return "HISTORICAL_R26_WAVEFORM · \(waveform.samples.count) samples · \(waveform.sampleRateHz)Hz\(satFlag) · CRC valid"
+                } else {
+                    whoopIMUStatus = "Historical R26 candidate rejected · raw retained"
+                    return "HISTORICAL_R26_WAVEFORM · decode rejected · CRC valid"
+                }
+            }
+
+            // WHOOP 5 R22 v9 (revision 22, tag 9): Passive capture diagnostic logging
+            // Feature-flagged raw byte preservation with heuristic feature flag extraction.
+            if b.count >= 13, b[8] == 0x2F, b[9] == 22 {
+                let inner = Array(b[8..<b.count - 4]) // Exclude trailing CRC32
+                _ = R22V9DiagnosticLogger.process(inner)
+                // Always return generic message; details logged by diagnostic logger
+                return "HISTORICAL_R22_v9 · diagnostic captured · CRC valid"
             }
 
             // WHOOP 5 R22 can carry the same 1,244-byte R21 IMU body inside

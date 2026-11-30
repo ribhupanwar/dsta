@@ -1,7 +1,11 @@
 import Foundation
 
 /// Parses the optional RR-Interval field in the Bluetooth SIG Heart Rate Measurement
-/// characteristic (0x2A37). RR values are unsigned 1/1024-second units.
+/// characteristic (0x2A37).
+///
+/// WHOOP 5.0's implementation of 0x2A37 uses millisecond units directly (not the
+/// Bluetooth SIG standard 1/1024-second units). This parser handles WHOOP's
+/// proprietary encoding. For standard-compliant devices, use a different parser.
 enum StandardHeartRateRRParser {
     static func parseMilliseconds(_ data: Data) -> [Int] {
         let bytes = [UInt8](data)
@@ -28,7 +32,8 @@ enum StandardHeartRateRRParser {
         var intervals: [Int] = []
         while offset + 1 < bytes.count {
             let raw = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
-            let milliseconds = Int((Double(raw) * 1000.0 / 1024.0).rounded())
+            // WHOOP 5.0 0x2A37 uses raw milliseconds directly (not 1/1024s)
+            let milliseconds = Int(raw)
             guard (250...3000).contains(milliseconds) else { return [] }
             intervals.append(milliseconds)
             offset += 2
