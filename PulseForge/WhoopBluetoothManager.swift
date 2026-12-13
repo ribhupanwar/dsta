@@ -2468,7 +2468,7 @@ extension WhoopBluetoothManager: CBPeripheralDelegate {
                 whoop5PendingWrites.append("HISTORICAL_DATA_RESULT")
                 recordVendorTimeline("HISTORY_END ACK requested · HISTORICAL_DATA_RESULT(23) · trim=\(trimCursor) · seq=\(sequence) · exact end_data echoed")
                 peripheral.writeValue(frame, for: command, type: .withResponse)
-                return "METADATA · HISTORY_END · trim=\(trimCursor) · HISTORICAL_DATA_RESULT(23) ACK sent"
+                return HistoricalAckWriteState.requestStatus(trimCursor: trimCursor)
             }
             let metadataName = metadataType == 1 ? "HISTORY_START"
                 : metadataType == 3 ? "HISTORY_COMPLETE" : "metadata type \(metadataType)"

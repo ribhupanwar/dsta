@@ -265,4 +265,11 @@ final class HistoricalAckWriteStateTests: XCTestCase {
             .acknowledgedAwaitingBandProgress
         )
     }
+
+    func testRequestStatusDoesNotClaimWriteOrBandAcknowledgement() {
+        XCTAssertEqual(
+            HistoricalAckWriteState.requestStatus(trimCursor: 42),
+            "METADATA · HISTORY_END · trim=42 · HISTORICAL_DATA_RESULT(23) write requested"
+        )
+    }
 }

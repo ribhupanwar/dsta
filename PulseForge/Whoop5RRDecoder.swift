@@ -158,6 +158,12 @@ enum HistoricalAckWriteState: Equatable {
         }
         return .failed(errorDescription)
     }
+
+    /// Describes enqueueing the write only; the CoreBluetooth callback and
+    /// band-side history progress are reported separately.
+    static func requestStatus(trimCursor: UInt32) -> String {
+        "METADATA · HISTORY_END · trim=\(trimCursor) · HISTORICAL_DATA_RESULT(23) write requested"
+    }
 }
 
 /// Freshness gate for source arbitration: a future-dated or stale WHOOP packet
